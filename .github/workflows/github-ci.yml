@@ -1,0 +1,76 @@
+name: Security Analysis
+
+on:
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Build with Maven
+        run: mvn package
+
+      - name: Generate SBOM
+        run: mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v3
+        with:
+          name: sbom
+          path: target/bom.xml
+
+  dependency-check:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Run OWASP Dependency-Check
+        run: mvn org.owasp:dependency-check-maven:check
+
+      - name: Upload Dependency-Check Report
+        uses: actions/upload-artifact@v3
+        with:
+          name: dependency-check-report
+          path: target/dependency-check-report.html
+
+  dependency-track:
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      dependency-track:
+        image: owasp/dependency-track:latest
+        ports:
+          - 8080:8080
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download SBOM
+        uses: actions/download-artifact@v3
+        with:
+          name: sbom
+
+      - name: Wait for Dependency Track to start
+        run: sleep 120
+
+      - name: Upload SBOM to Dependency Track
+        run: |
+          curl -X POST \
+            --header "Content-Type: multipart/form-data" \
+            -F "file=@bom.xml" \
+            "http://dependency-track:8080/api/v1/bom"
